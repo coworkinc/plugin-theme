@@ -1,8 +1,8 @@
 "use client";
 
 import { useState } from "react";
-import { Button, cn, confirmDialog, confirmDestructive, Input, Panel, SectionHeading, SettingRow, Tooltip } from "@mailflare/plugin-sdk/ui";
-import { COLOR_FIELDS, findTheme, isEdited, PRESETS, saveState, type ColorKey, type Mode, type Theme } from "./theme-utils";
+import { alertDialog, Button, cn, confirmDialog, confirmDestructive, Input, Panel, SectionHeading, SettingRow, Tooltip } from "@mailflare/plugin-sdk/ui";
+import { COLOR_FIELDS, findTheme, isEdited, PRESETS, readImage, readStored, saveState, type ColorKey, type Mode, type Theme } from "./theme-utils";
 import { useTheme } from "./use-theme";
 
 export function ThemeSettings() {
@@ -12,7 +12,7 @@ export function ThemeSettings() {
 	const colors = state[mode];
 	const own = state.themes.find((theme) => theme.id === state.selected);
 	const edited = isEdited(state);
-	const hasColors = [state.light, state.dark].some((set) => Object.keys(set).length > 0);
+	const hasCustom = Boolean(state.image) || [state.light, state.dark].some((set) => Object.keys(set).length > 0);
 
 	async function pick(theme: Theme) {
 		const known = findTheme(state, state.selected);
@@ -23,7 +23,15 @@ export function ThemeSettings() {
 	/** Back to Mailflare's own colors; saved themes stay. */
 	async function reset() {
 		if (edited && !(await confirmDialog("Your color changes are not saved. Remove them?"))) return;
-		saveState({ ...state, selected: "default", light: {}, dark: {} });
+		saveState({ ...state, selected: "default", light: {}, dark: {}, image: undefined });
+	}
+
+	async function pickImage(file: File | undefined) {
+		if (!file) return;
+		const image = await readImage(file).catch(() => null);
+		if (image) saveState({ ...state, image });
+		// Storage may be full, in which case nothing was kept.
+		if (!image || !readStored()?.includes(image)) await alertDialog("This picture could not be used. Try a smaller JPG or PNG.");
 	}
 
 	function setColor(key: ColorKey, value: string | undefined) {
@@ -78,7 +86,7 @@ export function ThemeSettings() {
 			</Panel>
 			<div className="flex items-center justify-between gap-2 pt-2">
 				<SectionHeading title="Custom colors" />
-				<Button type="button" variant="ghost" size="sm" className="px-0 text-accent underline-offset-2 hover:bg-transparent hover:underline" disabled={!hasColors} onClick={() => void reset()}>Reset</Button>
+				<Button type="button" variant="ghost" size="sm" className="px-0 text-accent underline-offset-2 hover:bg-transparent hover:underline" disabled={!hasCustom} onClick={() => void reset()}>Reset</Button>
 			</div>
 			<Panel padding="lg" data-section-body="">
 				<SettingRow label="Colors for" description="Light and dark mode each have their own.">
@@ -98,6 +106,21 @@ export function ThemeSettings() {
 						</div>
 					</SettingRow>
 				))}
+				<SettingRow label="Background image" htmlFor="theme-image" description="Shown behind the app.">
+					<div className="flex items-center justify-end gap-2">
+						{state.image && <Button type="button" variant="ghost" onClick={() => saveState({ ...state, image: undefined })}>Remove</Button>}
+						<Input
+							id="theme-image"
+							type="file"
+							accept="image/*"
+							onChange={(event) => {
+								void pickImage(event.target.files?.[0]);
+								// Picking the same file again must count as a change.
+								event.target.value = "";
+							}}
+						/>
+					</div>
+				</SettingRow>
 				{/* Stays at the bottom of the scrolling settings pane (-bottom-6 covers the pane's own padding). */}
 				<div className="sticky -bottom-6 -mx-6 -mb-6 rounded-b-3xl bg-surface px-6 pb-6">
 					<SettingRow label="Save theme" htmlFor="theme-name" description={edited ? "You have changes that are not in a saved theme." : "Give the colors a name to keep them."}>

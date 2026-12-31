@@ -4,8 +4,11 @@ export type Mode = "light" | "dark";
 export type ColorKey = "accent" | "button" | "background" | "panel" | "text" | "muted" | "line" | "danger" | "warning" | "success";
 export type Colors = Partial<Record<ColorKey, string>>;
 export type Theme = { id: string; name: string; light: Colors; dark: Colors };
-/** `selected` is the theme last picked; `light` and `dark` are what is applied, which may have been edited since. */
-export type State = { selected: string; light: Colors; dark: Colors; themes: Theme[] };
+/**
+ * `selected` is the theme last picked; `light` and `dark` are what is applied, which may have been edited since.
+ * `image` is the background picture as a data address; it is not part of a theme.
+ */
+export type State = { selected: string; light: Colors; dark: Colors; themes: Theme[]; image?: string };
 
 /** What the pickers show while a color is left as Mailflare's own. */
 export const COLOR_FIELDS: { key: ColorKey; label: string; light: string; dark: string }[] = [
@@ -51,6 +54,9 @@ const CHANGED_EVENT = "coworkinc:theme-colors-changed";
 
 const isHex = (value: unknown): value is string => typeof value === "string" && /^#[0-9a-f]{6}$/i.test(value);
 
+/** Only a picture we encoded ourselves: it ends up inside a stylesheet too. */
+const parseImage = (value: unknown) => (typeof value === "string" && /^data:image\/jpeg;base64,[a-z0-9+/]+=*$/i.test(value) ? value : undefined);
+
 /** The saved text is not trusted: a color ends up inside a stylesheet. */
 function parseColors(value: unknown): Colors {
 	const colors: Colors = {};
@@ -69,8 +75,8 @@ export function parseState(text: string | null): State {
 			.map((theme) => ({ id: theme.id, name: theme.name, light: parseColors(theme.light), dark: parseColors(theme.dark) }));
 		// The first version saved only the name of a color set.
 		const old = PRESETS.find((theme) => theme.id === saved.set);
-		if (old) return { selected: old.id, light: old.light, dark: old.dark, themes };
-		return { selected: typeof saved.selected === "string" ? saved.selected : "default", light: parseColors(saved.light), dark: parseColors(saved.dark), themes };
+		if (old) return { selected: old.id, light: old.light, dark: old.dark, themes, image: parseImage(saved.image) };
+		return { selected: typeof saved.selected === "string" ? saved.selected : "default", light: parseColors(saved.light), dark: parseColors(saved.dark), themes, image: parseImage(saved.image) };
 	} catch {
 		return DEFAULT_STATE;
 	}
@@ -171,7 +177,11 @@ function modeCss(colors: Colors, mode: Mode): string {
 		// Older screens draw filled buttons with the blue palette directly.
 		rules.push(`${root} .bg-blue-600{background-color:${fill};}`, `${root} .bg-blue-700,${root} .hover\\:bg-blue-700:hover{background-color:${hover};}`);
 	}
-	if (background) vars += `--background:${background};`;
+	if (background) {
+		vars += `--background:${background};`;
+		// The app's screens spell the page color out instead of reading --background.
+		rules.push(`${root} .bg-\\[\\#f6f8fc\\]{background-color:${background};}`);
+	}
 	if (panel) {
 		vars += `--color-white:${panel};--card:${panel};`;
 		// Replacing "white" must not turn the white text on filled buttons into the panel color.
@@ -190,5 +200,33 @@ function modeCss(colors: Colors, mode: Mode): string {
 
 /** The stylesheet for the applied colors, or "" for Mailflare's own. */
 export function themeCss(state: State): string {
-	return [modeCss(state.light, "light"), modeCss(state.dark, "dark")].filter(Boolean).join("\n");
+	return [modeCss(state.light, "light"), modeCss(state.dark, "dark"), imageCss(state.image)].filter(Boolean).join("\n");
+}
+
+/**
+ * The picture goes on the body and the screens over it turn clear. Dialogs keep the page color, and so do the splash
+ * screen and the sidebar drawer of a phone, which cover other content.
+ */
+function imageCss(image: string | undefined): string {
+	if (!image) return "";
+	const shell = "html body .bg-\\[\\#f6f8fc\\]:not(.splash-overlay)";
+	return [
+		`html body{background:var(--background) url("${image}") center/cover no-repeat fixed;}`,
+		`${shell}{background-color:transparent;}`,
+		`@media (max-width:767px){${shell}.fixed{background-color:var(--background);}}`,
+	].join("\n");
+}
+
+const MAX_SIDE = 1920;
+
+/** Shrinks a picked picture so it fits in the browser's storage. */
+export async function readImage(file: File): Promise<string> {
+	const bitmap = await createImageBitmap(file);
+	const scale = Math.min(1, MAX_SIDE / Math.max(bitmap.width, bitmap.height));
+	const canvas = document.createElement("canvas");
+	canvas.width = Math.round(bitmap.width * scale);
+	canvas.height = Math.round(bitmap.height * scale);
+	canvas.getContext("2d")?.drawImage(bitmap, 0, 0, canvas.width, canvas.height);
+	bitmap.close();
+	return canvas.toDataURL("image/jpeg", 0.75);
 }
